@@ -10,15 +10,19 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Scanner;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -30,6 +34,13 @@ public class MainActivity extends Activity {
     private static final int ELEGIR = 1;
     private FrameLayout raiz;
     private TextView resultado;
+    private volatile boolean instalando;
+
+    static {
+        System.loadLibrary("mega_optimizer");
+    }
+
+    private native String instalarRust(String mrpack, String juego);
 
     @Override
     protected void onCreate(Bundle estado) {
@@ -115,43 +126,80 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int codigo, int estado, Intent datos) {
         if (codigo != ELEGIR || estado != RESULT_OK || datos == null || resultado == null) return;
+        if (instalando) return;
+        instalando = true;
         final Uri uri = datos.getData();
         resultado.setText("Leyendo…");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(new Runnable() {
             public void run() {
-                                final String info = leerModpack(uri);
-                runOnUiThread(new Runnable() {
-                    public void run() {
-                        resultado.setText(info);
-                    }
-                });
+                instalar(uri);
+                instalando = false;
             }
         }).start();
     }
 
-    private String leerModpack(Uri uri) {
-        try (InputStream entrada = getContentResolver().openInputStream(uri);
-             ZipInputStream zip = new ZipInputStream(entrada)) {
-            ZipEntry e;
-            while ((e = zip.getNextEntry()) != null) {
-                if (!e.getName().equals("modrinth.index.json")) continue;
-                ByteArrayOutputStream salida = new ByteArrayOutputStream();
+    private void mostrar(final String s) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                resultado.setText(s);
+            }
+        });
+    }
+
+    private void instalar(Uri uri) {
+        try {
+            File copia = new File(getCacheDir(), "pack.mrpack");
+            try (InputStream entrada = getContentResolver().openInputStream(uri);
+                 OutputStream salida = new FileOutputStream(copia)) {
                 byte[] trozo = new byte[8192];
                 int n;
-                while ((n = zip.read(trozo)) > 0) salida.write(trozo, 0, n);
-                JSONObject indice = new JSONObject(salida.toString("UTF-8"));
-                JSONArray archivos = indice.getJSONArray("files");
-                int mods = 0;
-                for (int i = 0; i < archivos.length(); i++) {
-                    if (archivos.getJSONObject(i).getString("path").startsWith("mods/")) mods++;
-                }
-                return indice.getString("name")
-                        + "\nMinecraft " + indice.getJSONObject("dependencies").getString("minecraft")
-                        + "\nMods: " + mods;
+                while ((n = entrada.read(trozo)) > 0) salida.write(trozo, 0, n);
             }
-            return "Ese archivo no es un modpack .mrpack";
+            JSONObject indice;
+            try (ZipFile zip = new ZipFile(copia)) {
+                ZipEntry e = zip.getEntry("modrinth.index.json");
+                if (e == null) {
+                    mostrar("Ese archivo no es un modpack .mrpack");
+                    return;
+                }
+                try (Scanner s = new Scanner(zip.getInputStream(e), "UTF-8")) {
+                    indice = new JSONObject(s.useDelimiter("\\A").next());
+                }
+            }
+            JSONArray archivos = indice.getJSONArray("files");
+            int total = 0;
+            for (int i = 0; i < archivos.length(); i++) {
+                if (archivos.getJSONObject(i).getString("path").startsWith("mods/")) total++;
+            }
+            final String nombre = indice.getString("name");
+            final String datos = nombre + "\nMinecraft "
+                    + indice.getJSONObject("dependencies").getString("minecraft");
+            File juego = new File(getExternalFilesDir(null),
+                    nombre.replaceAll("[^A-Za-z0-9 _-]", "_"));
+            final File mods = new File(juego, "mods");
+            final int cantidad = total;
+            final boolean[] listo = {false};
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    if (listo[0]) return;
+                    String[] hay = mods.list();
+                    resultado.setText(datos + "\nInstalando mods: "
+                            + (hay == null ? 0 : hay.length) + " / " + cantidad);
+                    resultado.postDelayed(this, 500);
+                }
+            });
+            final String error = instalarRust(copia.getPath(), juego.getPath());
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    listo[0] = true;
+                    resultado.setText(datos + (error.isEmpty()
+                            ? "\n✅ Instalado: " + cantidad + " mods"
+                            : "\n❌ " + error));
+                }
+            });
         } catch (Exception error) {
-            return "No se pudo leer el archivo";
+            mostrar("No se pudo leer el archivo");
         }
     }
 
