@@ -119,4 +119,74 @@ public class MainActivity extends Activity {
         resultado.setText("Leyendo…");
         new Thread(new Runnable() {
             public void run() {
-                fina
+                                final String info = leerModpack(uri);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        resultado.setText(info);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String leerModpack(Uri uri) {
+        try (InputStream entrada = getContentResolver().openInputStream(uri);
+             ZipInputStream zip = new ZipInputStream(entrada)) {
+            ZipEntry e;
+            while ((e = zip.getNextEntry()) != null) {
+                if (!e.getName().equals("modrinth.index.json")) continue;
+                ByteArrayOutputStream salida = new ByteArrayOutputStream();
+                byte[] trozo = new byte[8192];
+                int n;
+                while ((n = zip.read(trozo)) > 0) salida.write(trozo, 0, n);
+                JSONObject indice = new JSONObject(salida.toString("UTF-8"));
+                JSONArray archivos = indice.getJSONArray("files");
+                int mods = 0;
+                for (int i = 0; i < archivos.length(); i++) {
+                    if (archivos.getJSONObject(i).getString("path").startsWith("mods/")) mods++;
+                }
+                return indice.getString("name")
+                        + "\nMinecraft " + indice.getJSONObject("dependencies").getString("minecraft")
+                        + "\nMods: " + mods;
+            }
+            return "Ese archivo no es un modpack .mrpack";
+        } catch (Exception error) {
+            return "No se pudo leer el archivo";
+        }
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private LinearLayout columna() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        return c;
+    }
+
+    private TextView texto(String s, int tamano, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(tamano);
+        t.setTextColor(color);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private TextView tarjeta(String s) {
+        TextView t = texto(s, 18, Color.WHITE);
+        GradientDrawable fondo = new GradientDrawable();
+        fondo.setColor(TARJETA);
+        fondo.setCornerRadius(dp(20));
+        t.setBackground(fondo);
+        t.setPadding(dp(16), dp(24), dp(16), dp(24));
+        return t;
+    }
+
+    private void agregar(LinearLayout padre, View hijo) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(20);
+        padre.addView(hijo, p);
+    }
+}
